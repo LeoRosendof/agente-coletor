@@ -5,6 +5,7 @@ Uso:  python -m servidor.servidor --porta 9000 --db metricas.db
 import argparse
 import asyncio
 import logging
+import signal
 
 from agente.protocolo import ProtocoloErro, enviar_mensagem, ler_mensagem
 from servidor.armazenamento import Armazenamento, validar
@@ -29,10 +30,11 @@ async def atender_agente(reader, writer, banco: Armazenamento) -> None:
             if motivo:
                 await enviar_mensagem(writer, {"status": "erro", "motivo": motivo})
                 continue
-            id_ = banco.salvar(msg)
-            # O ACK avisa o agente que a metrica foi gravada: ele so descarta
-            # o dado local depois de receber isto (base da tolerancia a falhas).
-            await enviar_mensagem(writer, {"status": "ok", "id": id_})
+            novo = banco.salvar(msg)
+            # O ACK avisa o agente que a metrica esta gravada: ele so descarta o dado
+            # local depois de receber isto (base da tolerancia a falhas). Um reenvio
+            # duplicado tambem recebe "ok", para o agente poder limpar a sua fila.
+            await enviar_mensagem(writer, {"status": "ok", "duplicada": not novo})
     except (ConnectionError, asyncio.CancelledError):
         pass
     finally:
@@ -51,8 +53,17 @@ async def _main(args) -> None:
     server = await iniciar(args.host, args.porta, banco)
     enderecos = ", ".join(str(s.getsockname()) for s in server.sockets)
     log.info("escutando em %s", enderecos)
+    parar = asyncio.Event()
+    try:
+        # SIGTERM e o que o systemd envia em "systemctl stop": encerramos de forma limpa.
+        for sinal in (signal.SIGINT, signal.SIGTERM):
+            asyncio.get_running_loop().add_signal_handler(sinal, parar.set)
+    except NotImplementedError:
+        pass  # Windows nao suporta add_signal_handler; Ctrl+C cai no KeyboardInterrupt
     async with server:
-        await server.serve_forever()
+        await parar.wait()
+    banco.fechar()
+    log.info("encerrado")
 
 
 def main() -> None:

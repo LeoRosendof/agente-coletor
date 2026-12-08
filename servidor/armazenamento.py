@@ -6,6 +6,7 @@ import time
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metricas (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    msg_id           TEXT    UNIQUE,     -- id gerado pelo agente; evita gravar duas vezes o mesmo reenvio
     host             TEXT    NOT NULL,
     sistema          TEXT,
     coletado_em      REAL    NOT NULL,   -- horario da coleta (relogio do agente)
@@ -40,20 +41,23 @@ class Armazenamento:
         self._conn = sqlite3.connect(caminho)
         self._conn.executescript(_SCHEMA)
 
-    def salvar(self, m: dict) -> int:
+    def salvar(self, m: dict) -> bool:
+        """Grava a metrica. Retorna False se o msg_id ja existia (reenvio duplicado)."""
         # Placeholders (?) evitam SQL injection: os valores nunca viram parte do SQL.
+        # INSERT OR IGNORE + UNIQUE(msg_id) torna o recebimento idempotente: se o agente
+        # reenviar porque perdeu o ACK, o servidor nao grava de novo.
         cur = self._conn.execute(
-            "INSERT INTO metricas (host, sistema, coletado_em, recebido_em, "
+            "INSERT OR IGNORE INTO metricas (msg_id, host, sistema, coletado_em, recebido_em, "
             "cpu_percent, memoria_percent, disco_percent, processos_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                m["host"], m.get("sistema"), m["timestamp"], time.time(),
+                m.get("id"), m["host"], m.get("sistema"), m["timestamp"], time.time(),
                 m["cpu_percent"], m["memoria"]["percent"], m["disco"]["percent"],
                 json.dumps(m.get("processos", []), ensure_ascii=False),
             ),
         )
         self._conn.commit()
-        return cur.lastrowid
+        return cur.rowcount == 1
 
     def ultimas(self, host: str | None = None, limite: int = 10) -> list:
         sql = "SELECT host, coletado_em, cpu_percent, memoria_percent, disco_percent FROM metricas"

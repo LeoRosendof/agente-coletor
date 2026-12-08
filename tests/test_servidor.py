@@ -4,10 +4,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from agente.cliente import enviar_uma_vez
+from agente.cliente import Agente
+from agente.fila import Fila
 from agente.protocolo import enviar_mensagem, ler_mensagem
 from servidor.armazenamento import Armazenamento
 from servidor.servidor import iniciar
+
+
+async def enviar_uma_vez(porta):
+    """Um agente faz uma coleta e entrega; retorna quantas mensagens sobraram na fila."""
+    fila = Fila()
+    await Agente("127.0.0.1", porta, 0.01, fila).executar(asyncio.Event(), ciclos=1)
+    return len(fila)
 
 
 def _rodar(corpo, tmp_path):
@@ -27,16 +35,15 @@ def _rodar(corpo, tmp_path):
 
 def test_agente_envia_e_servidor_grava(tmp_path):
     async def corpo(porta, banco):
-        resposta = await enviar_uma_vez("127.0.0.1", porta)
-        assert resposta["status"] == "ok"
+        assert await enviar_uma_vez(porta) == 0  # fila vazia = servidor confirmou
         assert len(banco.ultimas()) == 1
     _rodar(corpo, tmp_path)
 
 
 def test_varios_agentes_ao_mesmo_tempo(tmp_path):
     async def corpo(porta, banco):
-        respostas = await asyncio.gather(*[enviar_uma_vez("127.0.0.1", porta) for _ in range(5)])
-        assert all(r["status"] == "ok" for r in respostas)
+        sobras = await asyncio.gather(*[enviar_uma_vez(porta) for _ in range(5)])
+        assert sobras == [0] * 5
         assert len(banco.ultimas(limite=100)) == 5
     _rodar(corpo, tmp_path)
 

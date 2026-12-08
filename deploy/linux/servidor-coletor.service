@@ -1,0 +1,22 @@
+[Unit]
+Description=Servidor de metricas (recebe os agentes)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agente
+WorkingDirectory=/opt/agente-coletor
+ExecStart=/opt/agente-coletor/.venv/bin/python -m servidor.servidor \
+    --host 0.0.0.0 --porta 9000 --db /var/lib/agente-coletor/metricas.db
+KillSignal=SIGTERM
+Restart=on-failure
+RestartSec=5
+StateDirectory=agente-coletor
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+# Unit do systemd para o agente. Instalacao em deploy/README.md.
+[Unit]
+Description=Agente coletor de metricas do sistema
+# So inicia depois que a rede esta de pe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Usuario sem privilegios: o agente so le metricas, nao precisa de root.
+User=agente
+WorkingDirectory=/opt/agente-coletor
+ExecStart=/opt/agente-coletor/.venv/bin/python -m agente.cliente \
+    --servidor 127.0.0.1:9000 --intervalo 5 --fila /var/lib/agente-coletor/fila.db
+# systemctl stop envia SIGTERM; o agente trata o sinal e encerra de forma limpa.
+KillSignal=SIGTERM
+# Reinicia sozinho se o processo morrer por erro (nao reinicia em "systemctl stop").
+Restart=on-failure
+RestartSec=5
+# Cria /var/lib/agente-coletor com o dono certo, onde a fila persistente fica.
+StateDirectory=agente-coletor
+# Endurecimento basico
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
