@@ -19,6 +19,7 @@ import time
 from agente.coletor import coletar_metricas
 from agente.fila import Fila
 from agente.protocolo import ProtocoloErro, enviar_mensagem, ler_mensagem
+from agente.watchdog import Watchdog
 
 log = logging.getLogger("agente")
 
@@ -28,10 +29,12 @@ _ERROS_DE_REDE = (OSError, ConnectionError, asyncio.TimeoutError, ProtocoloErro)
 class Agente:
     def __init__(self, host: str, porta: int, intervalo: float, fila: Fila,
                  coletor=coletar_metricas, backoff_base: float = 1.0,
-                 backoff_max: float = 60.0, timeout: float = 5.0):
+                 backoff_max: float = 60.0, timeout: float = 5.0,
+                 progresso=lambda: None):
         self.host, self.porta, self.intervalo = host, porta, intervalo
         self.fila, self.coletor = fila, coletor
         self.backoff_base, self.backoff_max, self.timeout = backoff_base, backoff_max, timeout
+        self.progresso = progresso  # avisa o watchdog que o laco esta andando
         self._reader = self._writer = None
         self._falhas = 0
         self._proxima_tentativa = 0.0  # relogio monotonico: nao tenta antes disso
@@ -61,6 +64,7 @@ class Agente:
                 # funcionar, entao descartamos para nao travar a fila inteira.
                 log.warning("mensagem rejeitada e descartada: %s", resposta.get("motivo"))
             self.fila.remover(msg["id"])
+            self.progresso()
 
     def _registrar_falha(self, erro: Exception) -> None:
         self._falhas += 1
@@ -76,6 +80,7 @@ class Agente:
         while not parar.is_set() and (ciclos is None or n < ciclos):
             # to_thread: a coleta bloqueia ~0.5 s (mede CPU) e nao pode travar o loop.
             self.fila.adicionar(await asyncio.to_thread(self.coletor))
+            self.progresso()
             n += 1
             if time.monotonic() >= self._proxima_tentativa:
                 try:
@@ -85,6 +90,7 @@ class Agente:
                     self._falhas = 0
                 except _ERROS_DE_REDE as e:
                     self._registrar_falha(e)
+                    self.progresso()
             try:
                 await asyncio.wait_for(parar.wait(), self.intervalo)
             except asyncio.TimeoutError:
@@ -95,7 +101,8 @@ class Agente:
 async def _main(args) -> None:
     host, _, porta = args.servidor.rpartition(":")
     fila = Fila(args.fila)
-    agente = Agente(host, int(porta), args.intervalo, fila)
+    watchdog = Watchdog()
+    agente = Agente(host, int(porta), args.intervalo, fila, progresso=watchdog.progresso)
     parar = asyncio.Event()
     try:
         # SIGTERM e o que o systemd envia em "systemctl stop".
@@ -104,7 +111,11 @@ async def _main(args) -> None:
     except NotImplementedError:
         pass  # Windows: Ctrl+C cai no KeyboardInterrupt
     log.info("agente iniciado; %d mensagens pendentes na fila", len(fila))
+    watchdog.pronto()
+    tarefa_watchdog = asyncio.create_task(watchdog.executar(parar))
     await agente.executar(parar)
+    watchdog.encerrando()
+    await tarefa_watchdog
     fila.fechar()
     log.info("encerrado")
 

@@ -10,6 +10,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now servidor-coletor agente-coletor   # servidor so na maquina central
 systemctl status agente-coletor
 journalctl -u agente-coletor -f                               # logs
+# a unit usa Type=notify + WatchdogSec=30: agente travado (nao so morto) tambem e reiniciado
 ```
 Ajuste `--servidor host:porta` no `ExecStart` do agente se o servidor for outra maquina.
 

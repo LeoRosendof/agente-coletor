@@ -6,7 +6,9 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+# notify: o agente avisa o systemd quando esta pronto e envia sinais de vida (watchdog).
+Type=notify
+NotifyAccess=main
 # Usuario sem privilegios: o agente so le metricas, nao precisa de root.
 User=agente
 WorkingDirectory=/opt/agente-coletor
@@ -17,6 +19,9 @@ KillSignal=SIGTERM
 # Reinicia sozinho se o processo morrer por erro (nao reinicia em "systemctl stop").
 Restart=on-failure
 RestartSec=5
+# Se o agente parar de dar sinal de vida por 30 s (processo travado, nao morto), o systemd
+# o reinicia. 30 s precisa ser maior que o intervalo de coleta + os timeouts de rede.
+WatchdogSec=30
 # Cria /var/lib/agente-coletor com o dono certo, onde a fila persistente fica.
 StateDirectory=agente-coletor
 # Endurecimento basico
